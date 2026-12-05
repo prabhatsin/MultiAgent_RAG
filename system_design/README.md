@@ -5,6 +5,7 @@
 | `architecture.png` / `architecture.svg` | Full system diagram: ingestion, vector store, agents, Gemini API, retry loop |
 | `architecture.dot` | Graphviz source. Re-render with `dot -Tsvg architecture.dot -o architecture.svg && dot -Tpng -Gdpi=130 architecture.dot -o architecture.png` |
 | `production_rag.png` / `production_rag.svg` / `production_rag.dot` | **Reference design for a production-grade RAG system**: ingestion, data layer, guarded serving path, hallucination controls `[H#]`, security controls `[S#]`, eval and observability. See §6. Re-render with `dot -Tsvg production_rag.dot -o production_rag.svg && dot -Tpng -Gdpi=130 production_rag.dot -o production_rag.png` |
+| `self_rag_loop.png` / `self_rag_loop.svg` / `self_rag_loop.dot` | **Query-time Self-RAG loop**: Router [Retrieve?] → Retriever → Relevance Grader [ISREL] → Synthesizer → Critic [ISSUP] → Answer Grader [ISUSE] → bounded retry. Re-render with `dot -Tsvg self_rag_loop.dot -o self_rag_loop.svg && dot -Tpng -Gdpi=130 self_rag_loop.dot -o self_rag_loop.png` |
 | This file | Mermaid diagrams (render on GitHub or in VS Code): sequence diagram, decision flow, and a proposed hybrid BM25 design |
 
 ![architecture](architecture.png)

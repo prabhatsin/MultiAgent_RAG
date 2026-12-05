@@ -1,0 +1,75 @@
+// Self-RAG loop (prompted, LangGraph-style) — query-time flow of src/orchestrator.py
+// Render: dot -Tsvg self_rag_loop.dot -o self_rag_loop.svg && dot -Tpng -Gdpi=130 self_rag_loop.dot -o self_rag_loop.png
+digraph SelfRAGLoop {
+  graph [rankdir=TB, fontname="Helvetica", fontsize=12, nodesep=0.5, ranksep=0.45, pad=0.4,
+         label="Self-RAG Loop — Multi-Agent RAG (query time)\nprompted agents over a shared State · Self-RAG reflection steps in [brackets]",
+         labelloc=t, fontsize=18, newrank=true];
+  node  [fontname="Helvetica", fontsize=11, shape=box, style="rounded,filled", fillcolor="#ffffff", color="#555555"];
+  edge  [fontname="Helvetica", fontsize=10, color="#555555"];
+
+  // ---------------- entry ----------------
+  user  [label="User question  q\nState(query=q)", shape=oval, fillcolor="#fff7e0"];
+
+  router [label="① Router / Planner Agent   [Retrieve?]\nrouter.py · LLM · temp 0 · JSON\nsees ONLY q + client roster (never the docs)\n→ plan · sub_queries (≤3) · client_name_filter\nparse failure → SINGLE_RETRIEVAL on q",
+          fillcolor="#e6dcff"];
+  plan   [label="plan ==\nNO_RETRIEVAL ?", shape=diamond, fillcolor="#f3f3f3", style="filled"];
+
+  // ---------------- retrieval stage ----------------
+  subgraph cluster_retrieve {
+    label="_retrieve()  —  runs on first pass AND on every retry";
+    style="rounded,filled"; fillcolor="#eefaf0"; color="#6cbf7f"; fontsize=12;
+
+    retr  [label="② Retriever Agent\nretriever.py · no LLM\nembed each sub-query (parallel) → Chroma top-5\nmerge with previous chunks · dedupe · top-8\nlow_confidence = (<2 chunks with score ≥ 0.5)"];
+    grade [label="③ Relevance Grader Agent   [ISREL]\nrelevance_grader.py · 1 batched LLM call\nq + all chunks → {\"relevant_excerpts\": [1,3]}\nkeep relevant · none relevant → keep all + low_confidence=True\nparse failure → keep all"];
+    retr -> grade [label="  retrieved_chunks"];
+  }
+
+  // ---------------- generation ----------------
+  synth [label="④ Synthesizer Agent\nsynthesizer.py · LLM · temp 0.2\nchunks (with source + page) + q → cited answer\nlow_confidence → hedge  ·  no chunks → general-knowledge prompt",
+         fillcolor="#e8f0ff"];
+
+  // ---------------- verification stage ----------------
+  subgraph cluster_verify {
+    label="_verify()";
+    style="rounded,filled"; fillcolor="#fdf0f0"; color="#e08a8a"; fontsize=12;
+
+    critic [label="⑤ Critic Agent   [ISSUP]\ncritic.py · LLM · temp 0 · JSON\nq + chunks + answer → is the answer GROUNDED?\nno chunks → NOT_APPLICABLE (no LLM call)"];
+    cv     [label="critique\nverdict ?", shape=diamond, fillcolor="#f3f3f3", style="filled"];
+    agrade [label="⑥ Answer Grader Agent   [ISUSE]\nanswer_grader.py · LLM · temp 0 · JSON\nq + answer (no chunks) → does it ANSWER the question?\nFULLY / PARTIALLY / NOT_ANSWERED"];
+    av     [label="answer_grade\nverdict ?", shape=diamond, fillcolor="#f3f3f3", style="filled"];
+
+    critic -> cv;
+    cv -> agrade [label="  SUPPORTED"];
+    agrade -> av;
+  }
+
+  // ---------------- retry decision ----------------
+  retry [label="_followup_query() returned a query\nAND retry_count < MAX_CRITIC_RETRIES (1) ?",
+         shape=diamond, fillcolor="#fff2cc", style="filled"];
+  bump  [label="Orchestrator\nretry_count += 1\nsub_queries = [follow-up query]", fillcolor="#fff2cc"];
+
+  done  [label="Return State\nanswer · critique · answer_grade · trace", shape=oval, fillcolor="#d9f2df"];
+
+  // ---------------- main flow ----------------
+  user   -> router;
+  router -> plan;
+  plan   -> retr   [label="  no → retrieve"];
+  plan   -> synth  [label="  yes → answer directly", style=dashed];
+  grade  -> synth  [label="  relevant chunks"];
+  synth  -> critic [label="  answer"];
+
+  cv -> done  [label="  NOT_APPLICABLE", style=dashed];
+  cv -> retry [label="  UNSUPPORTED /\n  PARTIALLY_SUPPORTED\n  (critic's follow-up query)", color="#c0504d", fontcolor="#c0504d"];
+  av -> done  [label="  FULLY_ANSWERED", color="#3c8d4f", fontcolor="#3c8d4f", penwidth=1.6];
+  av -> retry [label="  PARTIALLY / NOT_ANSWERED\n  (grader's follow-up query)", color="#c0504d", fontcolor="#c0504d"];
+
+  retry -> bump [label="  yes", color="#c0504d", fontcolor="#c0504d"];
+  retry -> done [label="  no → return latest answer\n  (whatever its verdict)"];
+  bump  -> retr [label="  retry loop", color="#c0504d", fontcolor="#c0504d", penwidth=1.6, constraint=false];
+
+  // ---------------- legend ----------------
+  legend [shape=note, fillcolor="#fffbe6", fontsize=10, label=
+    "Self-RAG reflection steps (prompted, no fine-tuning)\l\l[Retrieve?]  Router: is retrieval needed?\l[ISREL]     Relevance Grader: is each chunk relevant?\l[ISSUP]     Critic: is the answer supported by the chunks?\l[ISUSE]     Answer Grader: does it answer the question?\l\lLLM calls per pass: Router 1 · Grader 1 · Synthesizer 1 · Critic 1 · Answer Grader 1\lCLI flags: --no-grader · --no-critic (skips ⑤ ⑥) · --no-answer-grader\l"];
+  { rank=same; router; legend; }
+  router -> legend [style=invis];
+}
